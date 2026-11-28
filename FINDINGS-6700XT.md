@@ -287,11 +287,26 @@ A write fault opens a guarded 64 KiB block: one `VirtualProtect` or a few (`watc
 | off (`pg-off-a`, `-b`) | 13.3, 12.9 | 75.2, 77.8 ms | 67.8 / 4.6, 68.4 / 8.8 ms | 24.0, 22.0 ms | 21.8, 27.6 ms | 50.9, 50.1 ms | 110.6 ms in 686, 102.0 in 682 | 39.7 / 24.3, 43.7 / 25.0 ms |
 | `VICTORY_PORT_GUARD=1` (`pg-on-a`, `-b`) | 13.0, 13.0 | 77.0, 76.8 ms | 62.1 / 12.7, 63.9 / 12.5 ms | 16.9, 16.7 ms | 28.2, 29.7 ms | 47.2, 46.4 ms | 41.2 ms in 695, 38.6 in 685 | 43.0 / 24.4, 47.4 / 23.3 ms |
 
-With the lock shared a fault costs 0.06 ms instead of 0.15 (the same ~690 a frame), the refreshes on our thread that prepares take 5-7 ms less and the title's own work on its submitting thread 4 ms less; the frame does not move. What our thread saved it now spends standing at a wait (12.5 ms against 5-9): a fence wait of the title's between queues, met when the card has run what it waits for and the relay has landed it (the relay lands 40-47 ms a frame). So past the lock the frame is set by that chain, the card's work and its landing, not by the faults. The switch stays off: no gain in the frame, and the shared lock is the riskier mode.
+With the lock shared a fault costs 0.06 ms instead of 0.15 (the same ~690 a frame), the refreshes on our thread that prepares take 5-7 ms less and the title's own work on its submitting thread 4 ms less; the frame does not move. What our thread saved it now spends standing at a wait (12.5 ms against 5-9). **Correction:** I first took that wait for the title's fence waits between queues (the card and the relay's landing); a count of what the line stands at (below) shows it stands at no fence at all: it waits for lists our threads are still translating. The switch stays off: no gain in the frame, and the shared lock is the riskier mode.
+
+## What our thread that prepares waits for, and the list translators' locks (branch `landing-chain`, 2026-11-28)
+
+A new line says what the line of submissions stood at whenever our thread had nothing free to go, by the oldest entry's kind. One run (`lc-probe`): at a fence value 0.00 ms a frame, at a value in memory 1.1 ms (6 times), at lists still being translated 6.2 ms (20 times). So the next wall is the four threads that translate the title's list calls (`VICTORY_THIN`, ~29,000-53,000 calls a frame, 5.8 µs each), whose cost per call grows with their number (5.8 µs at 4 threads, 9.5 at 6, 21-30 at 8: above): something they share is contended.
+
+A CPU profile of 20 s in the street (`wpr -start CPU`, `target\prof\cpu.etl`, stacks through xperf) of those four threads: 20% of their samples in contended mutexes (`Mutex::lock_contended`), 19% waking each other (`RtlpWakeByAddress`), 13% making committed resources (read-back buffers). Of the contended waits 62% and of the wakes 46% were one lock: `resource::texture_at`, the lookup of textures the title placed in its own memory, taken alone for every placed view a draw reads, with a second global lock and a set insert for a diagnostic count of filler words on top. The read-back buffers were `texback::record`'s: each copy of a texture shaders write that the title reads (the ocean's) made a new ~1 MB committed resource on the translating thread.
+
+The changes: `texture_at` (and the three other readers of its map) read under the lock shared, and the filler words a texture was asked with are kept in its entry (`Placed::fillers`), so the count needs no second lock; `texback` keeps the read-back buffers of copies that have landed (a `Back` is let go only with its list's deferred work, after every submission of the list has run) and takes one of the same size for the next copy, up to 64. Same save copy, two builds alternated (`target\ab\base` with the new line only, `target\ab\new` with the changes), `VICTORY_TITLE_TIME=1`:
+
+| | fps | Frame | Our thread working / standing | Of it at lists being translated | The title in Present | Translation per call / a frame | Card busy |
+|---|---|---|---|---|---|---|---|
+| before (`tc-off-a`, `-b`) | 12.8, 13.2 | 78.0, 75.5 ms | 65.6 / 12.1, 65.9 / 7.3 ms | 9.9, 5.7 ms | 27.1, 24.5 ms | 5.77 µs / 308, 298 ms | 65% |
+| after (`tc-on-a`, `-b`) | 13.6, 13.4 | 73.7, 74.7 ms | 66.7 / 6.1, 68.7 / 5.8 ms | 4.7, 4.5 ms | 22.1, 23.1 ms | 5.55 µs / 290, 293 ms | 67% |
+
+About 0.5 fps and 2.5 ms a frame: the wait for translated lists halves, the title waits less in Present, the card is busier. Our thread that prepares works about as much as before and is again what the frame waits for. The device kept in all four runs.
 
 ## Next steps
 
-1. Frame rate: at 1080p output our thread that prepares submissions sets the frame (69 ms working of 76-78, never idle; the title waits ~25 ms in Present for it, above); at native output (~100 ms a frame) the card (~80 ms of work, ~1 GB over the cut budget). With the guards' lock shared (above) that thread works 5 ms less and waits for fences met by the card and the relay's landing instead: what the title's waits between queues stand at, and how fast flights land, is next.
+1. Frame rate: at 1080p output our thread that prepares submissions sets the frame (66-69 ms working of 74-78, the title waits ~22 ms in Present for it, above), then the list translators (4.5 ms a frame of waiting for them since their locks were fixed); at native output (~100 ms a frame) the card (~80 ms of work, ~1 GB over the cut budget). Next: what is left contended on the translators (`HostHeap::dynamic`, `retire_resource`, `HostHeap::make_listed` at 16% of their samples) and, on our thread that prepares, the refreshes (17-24 ms).
 2. The card's memory runs slightly over the cut budget late in runs (10,077 / 9,997 MB); keep an eye on the GPU time if it creeps up.
 3. Fix the id 646 / id 538 validation errors separately.
 

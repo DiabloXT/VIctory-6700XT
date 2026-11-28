@@ -156,6 +156,39 @@ impl Back {
     }
 }
 
+impl Drop for Back {
+    /// Its buffer is kept for the next copy of the same size: a `Back` goes
+    /// with its list's deferred work, which is let go only when every
+    /// submission of the list has run (`HostList::reset`, or after
+    /// `retire`), so the card is done with the buffer.
+    fn drop(&mut self) {
+        let mut spare = SPARE.lock().unwrap_or_else(|e| e.into_inner());
+        if spare.len() < SPARE_MOST {
+            // SAFETY: our own buffer.
+            let size = unsafe { self.buffer.GetDesc() }.Width;
+            spare.push((size, self.buffer.clone()));
+        }
+    }
+}
+
+/// Read-back buffers of copies that have landed, by size, for the next
+/// copies. Each was made anew (a committed resource, about a megabyte, on a
+/// thread that translates lists): 11% of those threads' samples in a street
+/// (profile prof-cpu). Few sizes come: one per kind copied back.
+static SPARE: Mutex<Vec<(u64, ID3D12Resource)>> = Mutex::new(Vec::new());
+const SPARE_MOST: usize = 64;
+
+/// A read-back buffer of `size` bytes: a spare one of that size, or a new one.
+fn read_back_buffer(host: &crate::host::Host, size: u64) -> Option<ID3D12Resource> {
+    {
+        let mut spare = SPARE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(at) = spare.iter().position(|(s, _)| *s == size.max(1)) {
+            return Some(spare.swap_remove(at).1);
+        }
+    }
+    host.read_back_buffer(size)
+}
+
 /// Records a host copy from a texture already in COPY_SOURCE.
 pub(crate) fn record(list: &ID3D12GraphicsCommandList, target: Target) -> Option<Back> {
     if !target.ticket.valid.load(Ordering::Acquire) {
@@ -193,7 +226,7 @@ pub(crate) fn record(list: &ID3D12GraphicsCommandList, target: Target) -> Option
             .checked_mul(u64::from(format.Depth))?;
         total = total.max(footprint.Offset.checked_add(pitched)?);
     }
-    let buffer = host.read_back_buffer(total)?;
+    let buffer = read_back_buffer(host, total)?;
     for (i, footprint) in footprints.iter().enumerate() {
         let to = D3D12_TEXTURE_COPY_LOCATION {
             // SAFETY: a borrowed pointer the location never releases.
