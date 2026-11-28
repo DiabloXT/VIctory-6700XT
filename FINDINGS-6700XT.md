@@ -304,6 +304,8 @@ The changes: `texture_at` (and the three other readers of its map) read under th
 
 About 0.5 fps and 2.5 ms a frame: the wait for translated lists halves, the title waits less in Present, the card is busier. Our thread that prepares works about as much as before and is again what the frame waits for. The device kept in all four runs.
 
+**Correction (later the same day):** that kind of profile records a stack at every thread made ready, which inflates whatever wakes threads, and making committed resources does. In a profile of processor samples alone (`xperf -on PROC_THREAD+LOADER+PROFILE -stackwalk Profile`) the read-back buffers are 0.13% of the translators' samples, and the lists' upload buffers 0.27%. The gain above is the `texture_at` lock's (its waits are real in both kinds of profile); the read-back pool is kept, but it saves next to nothing.
+
 ## Next steps
 
 1. Frame rate: at 1080p output our thread that prepares submissions sets the frame (66-69 ms working of 74-78, the title waits ~22 ms in Present for it, above), then the list translators (4.5 ms a frame of waiting for them since their locks were fixed); at native output (~100 ms a frame) the card (~80 ms of work, ~1 GB over the cut budget). Next: what is left contended on the translators (`HostHeap::dynamic`, `retire_resource`, `HostHeap::make_listed` at 16% of their samples) and, on our thread that prepares, the refreshes (17-24 ms).
