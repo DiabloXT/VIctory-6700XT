@@ -238,9 +238,93 @@ By the time the submitting thread comes to the list the pass is done: nobody wai
 
 Picture: two runs from the same save copy, off and on (`run-cap-off`, `run-cap-on`, `VICTORY_CAPTURE_WORLD=1`: every 8th frame after the world's first, `target\cap\`), compared at the same frames after it. The same scene and the same look; what differs is the idle player's pose and the idle camera, which drift apart from run to run. No frame of either has more than 12% black pixels, none any magenta, and side by side (`target\cap\cmp\`) nothing is missing or broken. `play.ps1` now sets `VICTORY_HEAP_PASS_AT_SUBMIT=1`; the texture backoff stays off.
 
+## Room kept for render targets (`VICTORY_CARD_ROOM_FOR_TARGETS_MB`, 2026-11-28)
+
+The texture queue counts `3,072 MB − what render targets hold now` as used (`resource.rs` `targets_room_kept`), for the whole run. With the Series S profile the targets hold 1,173 MB, so 1,899 MB stay kept for targets that never come: the card stood at 7.6-7.9 GB of a 9.5-11.5 GB budget while the queue reported no room. VI-BR-PORT found the same (7e818069; 1.4 GB of targets at Series S, 720p upscaler). Same save copy, captures on in every run (every 8th world frame), `1600` against the default:
+
+| | Runs | Median fps | Frame | Submitting thread | Textures with no host copy | Let go / made again | Passes with no room | Card most in use (least budget) |
+|---|---|---|---|---|---|---|---|---|
+| default | `room-off-a`, `-b`, `-c` | 12.7, 12.7, 12.1 | 79.0, 78.8, 83.0 ms | 71.9, 69.9, 74.5 ms | 12,192, 11,129, 11,840 | 9,441/81, 8,367/72, 9,117/74 | 13, 42, 17 | 7,594-7,868 MB (9,516-10,011) |
+| `1600` | `room-on-a`, `-b`, `-c` | 12.9, 12.4, 12.6 | 77.5, 80.4, 79.7 ms | 70.5, 72.7, 70.6 ms | 2,818, 2,788, 2,836 | 0/0 in all | 0 in all | 7,787-8,388 MB (10,011-11,475) |
+
+About 1 GB more title textures stay on the card (3.1-3.4 → 4.0-4.5 GB), none is let go, the card stays 1.6 GB or more under its budget, the device kept, no frame-rate change (within the run-to-run spread). The picture cannot be compared frame by frame: the title's idle camera takes another path in each run. In the world no frame is broken (magenta at most 0.06% of a frame, black frames only at the loading transition, as in every run). **Open:** in `room-on-c` the loading screen's artwork (frames 880-1136) was black, in no other of the 10 captured runs (`room-on-b` showed it); nothing in its log differs. Not settled whether that comes from the switch.
+
+**The HUD's money display** ($407 / $2,480) shows in `room-on-b` (360 frames) and `room-off-c` (343) and not in `room-on-c`: it comes and goes between runs of one build, as in `run-pp-cap-on`. It is the title's own variation, not something pipelines from pieces or this switch change.
+
+### The automatic rule (branch `room-auto`, from VI-BR-PORT 7e818069)
+
+Without the switch the room kept now follows the targets: 3,072 MB in all until 300 presents after the world's first frame (the first with 500 draws or more), as before; then the targets' peak and a quarter more, at least 384 MB, grown by 256 MB each time the card's memory in use passes the budget, never more than 3,072 MB. `VICTORY_CARD_ROOM_FOR_TARGETS_MB=<n>` keeps n MB in all, as before (`3072`: the old rule exactly). A line once a minute says what is kept and why. Same save copy, one build, captures on in every run, `3072` against no switch:
+
+| | Runs | Median fps | Frame | Submitting thread | Textures with no host copy | Let go / made again | Passes with no room | Card most in use (least budget) | Kept for targets at the end |
+|---|---|---|---|---|---|---|---|---|---|
+| old rule (`3072`) | `auto-off-a`, `-b` | 12.4, 12.5 | 80.9, 79.8 ms | 71.3, 70.1 ms | 16,121, 15,118 | 13,646/388, 12,570/328 | 36, 18 | 8,008, 7,819 MB (9,964) | 1,886, 1,882 MB |
+| automatic | `auto-on-a`, `-b` | 12.8, 12.2 | 78.2, 82.0 ms | 71.3, 72.7 ms | 2,806, 2,766 | 0/0 in both | 0 in both | 7,788, 8,480 MB (9,967) | 392, 384 MB (targets 1,188-1,229 MB at most) |
+
+The same as 1,600 by hand: none let go, 0.6-1.3 GB more textures on the card (3.3-3.4 → 3.9-4.6 GB), the card under its budget in every sample (the margin never grew), the device kept, the frame unchanged. Before the world the rule is the old one, and the loading screen's artwork showed in both runs; no frame broken (magenta at most 0.06%, black frames only at the loading transition).
+
+## Where the title's threads spend a frame (`VICTORY_TITLE_TIME=1`, 2026-11-28)
+
+Ported from VI-BR-PORT (1e78da5d, `titletime.rs`): the title's imports of the system's waits are bound to timing wrappers only with the switch, and the layer's entry points (submit, present, queue calls, list calls, write faults, settles) note their time per thread; one line with the frame-rate lines. Same save copy, two runs a side: off 13.3 and 12.9 fps (75.1, 77.3 ms), on 13.1 and 12.8 (76.6, 78.4 ms): about 1 ms, within the spread. Medians of the world's lines (`tt-on-a`, `tt-on-b`):
+
+| Per frame | `tt-on-a` | `tt-on-b` |
+|---|---|---|
+| Frame | 75.9 ms | 78.0 ms |
+| Our thread that prepares submissions (`victory-submit`): working | 69.3 ms | 69.3 ms |
+| Same: standing at a wait (card, a value) / idle with nothing to do | 6.8 / 0.0 ms | 8.7 / 0.0 ms |
+| The title's submitting thread: inside its Present call | 24.7 ms | 27.0 ms |
+| Same: its own work (outside every call of ours and every wrapped wait) | 51.1 ms | 50.9 ms |
+| Present to the title's first submission of the next frame | 20.8 ms | 20.3 ms |
+| The title's other 30 threads: write faults on guarded memory | 110.9 ms in 700 | 105.3 ms in 692 |
+
+What sets the frame here is our thread that prepares: never idle for want of work, 69 ms of a 76-78 ms frame, while the title's submitting thread waits about 25 ms of each frame in Present for it. The title's own work on that thread is about 51 ms: our preparing would have to come down by about 20 ms before the title's thread sets the frame [INFERENCE: the title's other threads may lengthen then]. The write faults cost the title's worker threads 0.15-0.16 ms each, about 110 ms of their time a frame; they are not on the submitting thread. The title's list calls go through thin lists and are not timed here ("recording threads 0").
+
+## The title's write faults and the guards' lock (`VICTORY_PORT_GUARD=1`, 2026-11-28)
+
+A write fault opens a guarded 64 KiB block: one `VirtualProtect` or a few (`watch.rs` `open_faulted`, `unguard`), microseconds. The 0.15 ms each is the guards' lock, which a fault takes alone, behind the refreshes that guard view memory under it. Renderer port #6 (`VICTORY_PORT_GUARD=1`, in the tree, off) takes it shared, with a claim per block. At 1080p Series X it once stopped the title on an `int3` before the world (above); with the Series S profile now it runs (`pg-probe`, 610 captured frames: the same scene, no broken frame). Same save copy, `VICTORY_TITLE_TIME=1` in all four runs:
+
+| | fps | Frame | Our thread that prepares: working / standing at a wait | Refreshes on it | The title in Present | The title's own work | The title's write faults | The relay: landing / waiting for the card |
+|---|---|---|---|---|---|---|---|---|
+| off (`pg-off-a`, `-b`) | 13.3, 12.9 | 75.2, 77.8 ms | 67.8 / 4.6, 68.4 / 8.8 ms | 24.0, 22.0 ms | 21.8, 27.6 ms | 50.9, 50.1 ms | 110.6 ms in 686, 102.0 in 682 | 39.7 / 24.3, 43.7 / 25.0 ms |
+| `VICTORY_PORT_GUARD=1` (`pg-on-a`, `-b`) | 13.0, 13.0 | 77.0, 76.8 ms | 62.1 / 12.7, 63.9 / 12.5 ms | 16.9, 16.7 ms | 28.2, 29.7 ms | 47.2, 46.4 ms | 41.2 ms in 695, 38.6 in 685 | 43.0 / 24.4, 47.4 / 23.3 ms |
+
+With the lock shared a fault costs 0.06 ms instead of 0.15 (the same ~690 a frame), the refreshes on our thread that prepares take 5-7 ms less and the title's own work on its submitting thread 4 ms less; the frame does not move. What our thread saved it now spends standing at a wait (12.5 ms against 5-9). **Correction:** I first took that wait for the title's fence waits between queues (the card and the relay's landing); a count of what the line stands at (below) shows it stands at no fence at all: it waits for lists our threads are still translating. The switch stays off: no gain in the frame, and the shared lock is the riskier mode.
+
+## What our thread that prepares waits for, and the list translators' locks (branch `landing-chain`, 2026-11-28)
+
+A new line says what the line of submissions stood at whenever our thread had nothing free to go, by the oldest entry's kind. One run (`lc-probe`): at a fence value 0.00 ms a frame, at a value in memory 1.1 ms (6 times), at lists still being translated 6.2 ms (20 times). So the next wall is the four threads that translate the title's list calls (`VICTORY_THIN`, ~29,000-53,000 calls a frame, 5.8 µs each), whose cost per call grows with their number (5.8 µs at 4 threads, 9.5 at 6, 21-30 at 8: above): something they share is contended.
+
+A CPU profile of 20 s in the street (`wpr -start CPU`, `target\prof\cpu.etl`, stacks through xperf) of those four threads: 20% of their samples in contended mutexes (`Mutex::lock_contended`), 19% waking each other (`RtlpWakeByAddress`), 13% making committed resources (read-back buffers). Of the contended waits 62% and of the wakes 46% were one lock: `resource::texture_at`, the lookup of textures the title placed in its own memory, taken alone for every placed view a draw reads, with a second global lock and a set insert for a diagnostic count of filler words on top. The read-back buffers were `texback::record`'s: each copy of a texture shaders write that the title reads (the ocean's) made a new ~1 MB committed resource on the translating thread.
+
+The changes: `texture_at` (and the three other readers of its map) read under the lock shared, and the filler words a texture was asked with are kept in its entry (`Placed::fillers`), so the count needs no second lock; `texback` keeps the read-back buffers of copies that have landed (a `Back` is let go only with its list's deferred work, after every submission of the list has run) and takes one of the same size for the next copy, up to 64. Same save copy, two builds alternated (`target\ab\base` with the new line only, `target\ab\new` with the changes), `VICTORY_TITLE_TIME=1`:
+
+| | fps | Frame | Our thread working / standing | Of it at lists being translated | The title in Present | Translation per call / a frame | Card busy |
+|---|---|---|---|---|---|---|---|
+| before (`tc-off-a`, `-b`) | 12.8, 13.2 | 78.0, 75.5 ms | 65.6 / 12.1, 65.9 / 7.3 ms | 9.9, 5.7 ms | 27.1, 24.5 ms | 5.77 µs / 308, 298 ms | 65% |
+| after (`tc-on-a`, `-b`) | 13.6, 13.4 | 73.7, 74.7 ms | 66.7 / 6.1, 68.7 / 5.8 ms | 4.7, 4.5 ms | 22.1, 23.1 ms | 5.55 µs / 290, 293 ms | 67% |
+
+About 0.5 fps and 2.5 ms a frame: the wait for translated lists halves, the title waits less in Present, the card is busier. Our thread that prepares works about as much as before and is again what the frame waits for. The device kept in all four runs.
+
+**Correction (later the same day):** that kind of profile records a stack at every thread made ready, which inflates whatever wakes threads, and making committed resources does. In a profile of processor samples alone (`xperf -on PROC_THREAD+LOADER+PROFILE -stackwalk Profile`) the read-back buffers are 0.13% of the translators' samples, and the lists' upload buffers 0.27%. The gain above is the `texture_at` lock's (its waits are real in both kinds of profile); the read-back pool is kept, but it saves next to nothing.
+
+## What is left after the translators' locks (branch `translator-locks`, 2026-11-28)
+
+**Profiles.** WPR's `CPU` profile records a stack at every context switch and every thread made ready; with it a thread wake (`KeAlertThreadByThreadIdEx`) came out as 27% of the translators' samples and 69% of our thread that prepares. A profile of processor samples alone (`xperf -on PROC_THREAD+LOADER+PROFILE -stackwalk Profile`, 1 kHz, `target\prof\samp.etl`) shows wakes at about 1%: the first kind inflates every wake. Lock waits it shows are real (the `texture_at` fix above measured), the cost of wakes is not.
+
+**Keeping the helper threads awake** (`VICTORY_WIDE_SPIN=200`: the four threads of `shadow::wide` spin 200 µs for more work before they sleep), same save copy, two runs a side: off 13.4 and 13.4 fps (74.5, 74.9 ms), on 13.1 and 13.2 (76.2, 75.8 ms); the refreshes the same (23.1, 23.9 against 22.9, 23.2 ms), the wait for translated lists longer (spinning threads take cores from the translators). Off, as it was.
+
+**The sampling profile, 20 s in the street** (the merged build):
+- The four translators are busy all the time (80,320 samples in 20 s at 1 kHz on four threads). Locks are small now: `HostHeap::dynamic` 1.4%, `texture_at` 1.7%, `retire_resource` 1.1%. The work is the draws' tables: `HostHeap::make_listed` 28% (making views: `make_twinned` 9%, `CreateShaderResourceView` 6.5%, `CopyDescriptorsSimple` 5.8%), `HostHeap::keep` 6.5%, `view_at` 4%; the heap allocator about 6%; `QueryPerformanceCounter` (timing) 2.6%.
+- Our thread that prepares (16,482 samples, 82% of 20 s): the jobs of `shadow::wide` it runs itself 42% (refreshes and snapshots: copies, `MoveSmall4` 13% and the guarded copy `victory_safe_copy_at` 10%), the title's bytes under flights' writes (`stale_under_flights` / `merge_under_writes`) 8%, the write watch (`GetWriteWatch`) 7%, the heap allocator about 12% (`RtlAllocateHeap`, `RtlReAllocateHeap`, `RtlFreeHeap`, with the diagnostics build's counting wrapper), texture refreshes 6.5%.
+
+So past the lock fixes both walls are work, not waiting: copying title memory on our thread that prepares, and making views on the translators. A view made in one recording is made again in the next (`ListViews` is cleared per recording, since a texture's host copy may change between them), and the heap allocator is the process heap. Changing either needs more than a lock.
+
+**Tried after, on branches not merged** (full tables there, in this file):
+- `allocator`: mimalloc as the process's allocator. Our thread that prepares works about 5 ms less a frame, but waits that much longer for the list translators: pooled over 6 runs of the process heap and 4 of mimalloc, frame 74.6 against 75.2 ms, and about 1.4 GB more private memory (`MIMALLOC_PURGE_DELAY=0` changes neither). Worth trying again once the translators are faster.
+- `views-kept` (on `allocator`): a translator's views kept for the frame, taken again when what they show has not changed. No gain (12.4/12.5 against 12.2/12.5 fps; only 14% of views taken again), and a byte-by-byte check of taken views against fresh ones found every one different, which nothing here explains.
+
 ## Next steps
 
-1. Frame rate: at 1080p output the submitting thread's preparing (~60 ms) sets the frame; at native output (~100 ms a frame) the card (~80 ms of work, ~1 GB over the cut budget). Next: the refreshes and the wait for the heaps' records on the submitting thread. In the heavier street with 4 list threads the frame is about 77 ms and the card 66% busy. `VICTORY_HEAP_PASS_AT_SUBMIT=1` took 3 ms off it (above); the timeline says the title's own threads are most of what is left.
+1. Frame rate: at 1080p output our thread that prepares submissions sets the frame (66-69 ms working of 74-78, the title waits ~22 ms in Present for it, above), then the list translators (4.5 ms a frame of waiting for them; all four busy all the time); at native output (~100 ms a frame) the card (~80 ms of work, ~1 GB over the cut budget). What is left is work (above): making views on the translators (28% of their time) and, on our thread, the copies of refreshes and snapshots. Local fixes have run out (the two branches above); what is left needs less work per frame (fewer refreshes, fewer views made), not faster pieces.
 2. The card's memory runs slightly over the cut budget late in runs (10,077 / 9,997 MB); keep an eye on the GPU time if it creeps up.
 3. Fix the id 646 / id 538 validation errors separately.
 

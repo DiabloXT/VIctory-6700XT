@@ -57,6 +57,11 @@ pub(super) trait Work: Send {
     type Ask;
     fn ask(&self) -> Option<Self::Ask>;
     fn met(ask: &Self::Ask) -> bool;
+    /// What kind of wait `ask` is, for the line ([`STANDS`]): 0 a fence
+    /// value, 1 a value in memory, 2 lists still being translated.
+    fn kind(_ask: &Self::Ask) -> usize {
+        0
+    }
     /// Whether it is a present: everything before it goes first, met or not.
     fn shows(&self) -> bool;
     /// Whether it is a submission.
@@ -135,6 +140,8 @@ struct State<W> {
     /// what is behind a wait may have been written only before the wait was
     /// met, not before it was put in the line.
     floors: Vec<(usize, u64)>,
+    /// What asked for the last look (`crate::titletime`'s `WOKEN_*`).
+    woken: u8,
 }
 
 impl<W> State<W> {
@@ -171,6 +178,7 @@ impl<W: Work> Lane<W> {
                 presents: 0,
                 runs: 0,
                 floors: Vec::new(),
+                woken: 0,
             }),
             work: Condvar::new(),
             moved: Condvar::new(),
@@ -198,6 +206,7 @@ impl<W: Work> Lane<W> {
             Self::put(&mut state, queue, what, mark);
         }
         state.asked += 1;
+        state.woken = crate::titletime::WOKEN_PUT;
         drop(state);
         self.work.notify_one();
     }
@@ -213,6 +222,7 @@ impl<W: Work> Lane<W> {
             now();
         }
         state.asked += 1;
+        state.woken = crate::titletime::WOKEN_PUT;
         drop(state);
         self.work.notify_one();
     }
@@ -224,6 +234,7 @@ impl<W: Work> Lane<W> {
             return;
         }
         state.asked += 1;
+        state.woken = crate::titletime::WOKEN_WAKE;
         drop(state);
         self.work.notify_one();
     }
@@ -240,6 +251,7 @@ impl<W: Work> Lane<W> {
         }
         state.asked += 1;
         let ticket = state.asked;
+        state.woken = crate::titletime::WOKEN_DRAIN;
         self.work.notify_one();
         while state.served < ticket {
             state = self.moved.wait(state).unwrap_or_else(|e| e.into_inner());
@@ -268,6 +280,16 @@ impl<W: Work> Lane<W> {
         loop {
             let (asked, limit) = {
                 let mut state = self.lock();
+                // `VICTORY_TITLE_TIME`: how long this thread is idle, with
+                // the line empty (it waits for the title) or standing at a
+                // wait (for the card, or a value), and what ends it.
+                let idle = (state.asked == state.served).then(crate::titletime::now).flatten();
+                let empty = state.items.is_empty();
+                // What the line stands at, by kind (the oldest entry: had it
+                // been free to go, the last look would have done it).
+                let standing = (state.asked == state.served && !empty)
+                    .then(|| (Instant::now(), state.items.front().map_or(3, |e| e.what.ask().map_or(3, |a| W::kind(&a)))));
+                let mut looked = false;
                 while state.asked == state.served {
                     if state.items.is_empty() {
                         state = self.work.wait(state).unwrap_or_else(|e| e.into_inner());
@@ -278,13 +300,26 @@ impl<W: Work> Lane<W> {
                             self.work.wait_timeout(state, Duration::from_millis(1)).unwrap_or_else(|e| e.into_inner());
                         state = back;
                         if out.timed_out() {
+                            looked = true;
                             break;
                         }
                     }
                 }
+                if let Some(idle) = idle {
+                    let why = if looked { crate::titletime::WOKEN_LOOK } else { state.woken };
+                    crate::titletime::lane_idle(idle.elapsed().as_nanos() as u64, empty, why);
+                }
+                if let Some((began, kind)) = standing {
+                    STANDS[kind].fetch_add(began.elapsed().as_nanos() as u64, Relaxed);
+                    STANDS[4 + kind].fetch_add(1, Relaxed);
+                }
                 (state.asked, state.next)
             };
+            let working = crate::titletime::now();
             self.look(limit);
+            if let Some(working) = working {
+                crate::titletime::lane_worked(working.elapsed().as_nanos() as u64);
+            }
             let mut state = self.lock();
             state.served = state.served.max(asked);
             drop(state);
@@ -543,6 +578,14 @@ impl Work for Job {
         }
     }
 
+    fn kind(ask: &Ask) -> usize {
+        match ask {
+            Ask::Wait(..) => 0,
+            Ask::Value(_) => 1,
+            Ask::Lists(_) => 2,
+        }
+    }
+
     fn shows(&self) -> bool {
         matches!(self, Job::Present(..))
     }
@@ -706,6 +749,12 @@ const BUSY: usize = 8;
 const FORCED: usize = 9;
 /// Parts prepared together with the one before them.
 const JOINED: usize = 10;
+
+/// Since the last frame-rate line, nanoseconds our thread stood with entries
+/// in the line and none free to go, by what the oldest stood at (a fence
+/// value, a value in memory, lists still being translated, a present behind
+/// others), then the times of each.
+static STANDS: [AtomicU64; 8] = [const { AtomicU64::new(0) }; 8];
 
 /// How many submissions may be in the line when a submit call returns
 /// (`VICTORY_SUBMIT_DEPTH`; 64: about two frames of the title's).
@@ -945,6 +994,19 @@ pub(super) fn line(frames: f64) {
         s[DRAINS] / frames,
         s[FORCED] / frames,
         s[JOINED] / frames
+    );
+    let st: Vec<f64> = STANDS.iter().map(|s| s.swap(0, Relaxed) as f64).collect();
+    tracing::info!(
+        "our thread that prepares submissions stood, per frame, with nothing in the line free to go: at a fence value {:.2} ms \
+         ({:.1} times), a value in memory {:.2} ms ({:.1}), lists still being translated {:.2} ms ({:.1}), a present {:.2} ms ({:.1})",
+        st[0] / 1e6 / frames,
+        st[4] / frames,
+        st[1] / 1e6 / frames,
+        st[5] / frames,
+        st[2] / 1e6 / frames,
+        st[6] / frames,
+        st[3] / 1e6 / frames,
+        st[7] / frames,
     );
 }
 
