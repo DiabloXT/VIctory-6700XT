@@ -322,6 +322,14 @@ So past the lock fixes both walls are work, not waiting: copying title memory on
 - `allocator`: mimalloc as the process's allocator. Our thread that prepares works about 5 ms less a frame, but waits that much longer for the list translators: pooled over 6 runs of the process heap and 4 of mimalloc, frame 74.6 against 75.2 ms, and about 1.4 GB more private memory (`MIMALLOC_PURGE_DELAY=0` changes neither). Worth trying again once the translators are faster.
 - `views-kept` (on `allocator`): a translator's views kept for the frame, taken again when what they show has not changed. No gain (12.4/12.5 against 12.2/12.5 fps; only 14% of views taken again), and a byte-by-byte check of taken views against fresh ones found every one different, which nothing here explains.
 - `keep-ref` (2026-11-29, on `main` after `gpu-ro`; from VIctory-NVIDIA 0a68f4ac): a translator's slot given the resource it already shows takes no reference (`HostHeap::keep_ref`), `make_listed` looks its view up once, and indirect executions find their command signature without a lock or an AddRef. Two builds alternated from the same save copy (`kr-*`): main 13.9/14.3 fps (71.7, 69.9 ms), `keep-ref` 14.1/14.4 (70.8, 69.7 ms); the translators' time 282.7/274.4 against 276.2/269.6 ms a frame (5.26/5.28 against 5.08/5.36 µs a call). About 0.5 ms a frame, inside the spread between runs (the two runs of main alone are 1.8 ms apart). Not merged.
+- `mimalloc2` (2026-11-29): the `allocator` commits again, on `main` after `gpu-ro`. Two builds alternated from the same save copy, three runs a side (`mi2-*`):
+
+  | | fps | Frame | Our thread worked | Translators a frame | Stood at lists being translated | Private memory | Least left to commit |
+  |---|---|---|---|---|---|---|---|
+  | process heap (`mi2-off-a`, `-b`, `-c`) | 13.8, 14.1, 13.6 | 72.5, 71.1, 73.6 ms | 61.9, 62.1, 59.9 ms | 286, 279, 290 ms | 6.1, 4.8, 9.0 ms | 20.6 GB | 261, 312, 301 MB |
+  | mimalloc (`mi2-on-a`, `-b`, `-c`) | 14.4, 14.0, 14.2 | 69.4, 71.5, 70.4 ms | 58.4, 56.8, 57.4 ms | 272, 281, 276 ms | 7.2, 10.0, 8.8 ms | 21.9 GB | 199, 289, 551 MB |
+
+  Frame 72.4 against 70.4 ms on average (14.2 against 13.8 fps): two pairs of three are 3 ms apart, the third the other way by 0.4 ms (Welch t ≈ 2.1 over 3+3 runs: likely, not sure). Our thread works about 4 ms less and the translators about 9 ms less a frame (the heap allocator was ~6% of their samples), but our thread then stands 2 ms longer at their lists. It costs 1.3 GB of private memory on a PC whose commit is already within 200-550 MB of its limit in every run of either build (32 GB and the pagefile as it is); no allocation was refused. The device kept in all six runs. Not merged: the user's call (memory against ~2 ms).
 
 ## Shader writes over memory the GPU only reads (branch `gpu-ro`, `VICTORY_GPU_RO_SKIP`, 2026-11-29)
 
