@@ -321,6 +321,7 @@ So past the lock fixes both walls are work, not waiting: copying title memory on
 **Tried after, on branches not merged** (full tables there, in this file):
 - `allocator`: mimalloc as the process's allocator. Our thread that prepares works about 5 ms less a frame, but waits that much longer for the list translators: pooled over 6 runs of the process heap and 4 of mimalloc, frame 74.6 against 75.2 ms, and about 1.4 GB more private memory (`MIMALLOC_PURGE_DELAY=0` changes neither). Worth trying again once the translators are faster.
 - `views-kept` (on `allocator`): a translator's views kept for the frame, taken again when what they show has not changed. No gain (12.4/12.5 against 12.2/12.5 fps; only 14% of views taken again), and a byte-by-byte check of taken views against fresh ones found every one different, which nothing here explains.
+- `keep-ref` (2026-11-29, on `main` after `gpu-ro`; from VIctory-NVIDIA 0a68f4ac): a translator's slot given the resource it already shows takes no reference (`HostHeap::keep_ref`), `make_listed` looks its view up once, and indirect executions find their command signature without a lock or an AddRef. Two builds alternated from the same save copy (`kr-*`): main 13.9/14.3 fps (71.7, 69.9 ms), `keep-ref` 14.1/14.4 (70.8, 69.7 ms); the translators' time 282.7/274.4 against 276.2/269.6 ms a frame (5.26/5.28 against 5.08/5.36 µs a call). About 0.5 ms a frame, inside the spread between runs (the two runs of main alone are 1.8 ms apart). Not merged.
 
 ## Shader writes over memory the GPU only reads (branch `gpu-ro`, `VICTORY_GPU_RO_SKIP`, 2026-11-29)
 
@@ -350,7 +351,7 @@ About 0.65 fps and 3.4 ms a frame, both pairs apart by more than the spread betw
 
 ## Next steps
 
-1. Frame rate: at 1080p output our thread that prepares submissions still sets the frame (about 60 ms working of 70.7 since `gpu-ro`, the title ~18 ms in Present for it), but it now stands about 6 ms a frame at lists still being translated: the four list translators (all busy all the time) are the next wall. On them the work is making views (28% of their time, `HostHeap::keep` 6.5%: VIctory-NVIDIA 0a68f4ac's `keep_ref` and single lookup is the next port). Once they are faster, mimalloc again (it cut our thread by 5 ms, which then waited for them). At native output (~100 ms a frame) the card (~80 ms of work, ~1 GB over the cut budget).
+1. Frame rate: at 1080p output our thread that prepares submissions still sets the frame (about 60 ms working of 70-71 since `gpu-ro`, the title 16-20 ms in Present for it), and it stands 3-8 ms a frame at lists still being translated: the four list translators (all busy all the time, about 275 ms of work a frame, 5.2 µs a call) are the next wall. On them the work is making views (28% of their time); the reference counting around it is not what costs (`keep-ref`, above). What is left there is the views themselves: `CreateShaderResourceView`, `CopyDescriptorsSimple` and `make_twinned` per draw. Once they are faster, mimalloc again (it cut our thread by 5 ms, which then waited for them). At native output (~100 ms a frame) the card (~80 ms of work, ~1 GB over the cut budget).
 2. The card's memory runs slightly over the cut budget late in runs (10,077 / 9,997 MB); keep an eye on the GPU time if it creeps up.
 3. Fix the id 646 / id 538 validation errors separately.
 
