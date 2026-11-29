@@ -342,6 +342,43 @@ pub(crate) fn is_builder(this: This) -> bool {
     !this.is_null() && pipeline(this).builder
 }
 
+/// Whether a compute container is one of the title's `bvh_skinning`
+/// programs: they pose every animated mesh (and its motion) once more, only
+/// as input of the ray-tracing structures. The container holds the entry
+/// point's name: all 30 named `CSComputeSkinning*` in the title's shader
+/// file are `bvh_skinning`'s; the picture's own skinning is
+/// `CS_PedStandardSkinning*`, `CS_PosOnlyLodSkinning*` and the cloth's
+/// `computeclothSkinning`. From edsuuu/VI-BR-PORT ab4571df, 1556de82 (and
+/// trustno1-coder/VIctory-NVIDIA ac24e23b's `DeadRtKind::Skin`).
+#[cfg(windows)]
+fn skins_for_rays(bytes: &[u8]) -> bool {
+    const NAME: &[u8] = b"CSComputeSkinning";
+    bytes.windows(NAME.len()).any(|w| w == NAME)
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn ray_skinning_programs_are_known_by_name() {
+    assert!(skins_for_rays(b"..\0CSComputeSkinningRigidVelocity_1c34db0a_Wrapped\0.."));
+    assert!(!skins_for_rays(b"..\0CS_PedStandardSkinning_3_00aa11bb_Wrapped\0.."));
+    assert!(!skins_for_rays(b"computeclothSkinning"));
+}
+
+/// Whether a dispatch of `this` is left out because it only feeds the
+/// ray-tracing structures, which nothing builds while the builder is off
+/// (`VICTORY_RT_SKIP_DEAD=1`; off by default, and always off with
+/// `VICTORY_BVH_BUILDER=1`). BR measured 6.8 -> 10.2 fps in the opening
+/// cutscene on a card that was the limit, faces and light unchanged.
+#[cfg(windows)]
+pub(crate) fn skips_rt_skin(this: This) -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    !this.is_null()
+        && pipeline(this).rt_skin
+        && *ON.get_or_init(|| {
+            crate::switch::on("VICTORY_RT_SKIP_DEAD") && std::env::var_os("VICTORY_BVH_BUILDER").is_none_or(|v| v != "1")
+        })
+}
+
 /// A stage of the builder was dropped after all: none runs for the rest of
 /// this frame and the next (what it fed is not there).
 #[cfg(windows)]
@@ -450,6 +487,10 @@ struct Pipeline {
     /// One of the ray-tracing structure builder's ([`Builder`]).
     #[cfg(windows)]
     builder: bool,
+    /// One of the title's skinning passes for the ray-tracing structures
+    /// ([`skins_for_rays`]).
+    #[cfg(windows)]
+    rt_skin: bool,
 }
 const _: () = assert!(offset_of!(Pipeline, packet) == 0x10);
 
@@ -617,6 +658,8 @@ fn hand_out(
         host,
         #[cfg(windows)]
         builder,
+        #[cfg(windows)]
+        rt_skin: shaders.iter().any(|s| s.stage == "compute" && skins_for_rays(&s.container)),
         shaders,
         bound: std::sync::atomic::AtomicBool::new(false),
     });
