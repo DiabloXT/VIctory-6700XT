@@ -30,7 +30,7 @@ from one PC:
 |---|---|
 | OS | Windows 11 Pro (build 26300) |
 | CPU | AMD Ryzen 7 5800X3D (8 cores, 16 threads) |
-| RAM | 32 GB |
+| RAM | 32 GB, pagefile 32-48 GB on the NVMe drive (with Windows' 12.8 GB the layer's commit came within 200-550 MB of the limit) |
 | GPU | AMD Radeon RX 6700 XT, 12 GB (WDDM budget 11,475 MB, cut to about 10,080 MB at the first world load) |
 | Driver | 32.0.21045.29003 (2026-11-17) |
 | Display | 2560x1440 |
