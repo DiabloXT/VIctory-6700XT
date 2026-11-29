@@ -322,6 +322,21 @@ So past the lock fixes both walls are work, not waiting: copying title memory on
 - `allocator`: mimalloc as the process's allocator. Our thread that prepares works about 5 ms less a frame, but waits that much longer for the list translators: pooled over 6 runs of the process heap and 4 of mimalloc, frame 74.6 against 75.2 ms, and about 1.4 GB more private memory (`MIMALLOC_PURGE_DELAY=0` changes neither). Worth trying again once the translators are faster.
 - `views-kept` (on `allocator`): a translator's views kept for the frame, taken again when what they show has not changed. No gain (12.4/12.5 against 12.2/12.5 fps; only 14% of views taken again), and a byte-by-byte check of taken views against fresh ones found every one different, which nothing here explains.
 
+## Shader writes over memory the GPU only reads (branch `gpu-ro`, `VICTORY_GPU_RO_SKIP`, 2026-11-29)
+
+Port of trustno1-coder/VIctory-NVIDIA 62312dfd, 33a9ee74, 05750553. The world's 174 MB heap (`0xa140000+0xae00000` in these runs) is one placed buffer whose first 27 MB the title asks for `PAGE_GRAPHICS_EXECUTE_READ` (a ring the CPU writes) and the rest GPU-writable, under one raw UAV. `XMemVirtualAlloc` returned early for replaced placeholder parts without noting that, so every UAV over the heap declared the ring as written by shaders: CPU fills of upload memory from it waited for flights or went to the card (about 1,000 card steps a frame, earlier runs). Now three ranges are noted at start (`0x9640000+0xa00000`, `0xa040000+0x100000`, `0xa140000+0x1b00000`) and about 311 MB a frame of declared writes are left out.
+
+Check run (`ro-check`, `VICTORY_GPU_RO_CHECK=1`: whole ranges declared, warnings when the card's compare or any of the six merges into title memory finds GPU-written bytes there): no warning in a whole run.
+
+Same save copy, alternated off (`VICTORY_GPU_RO_SKIP=0`) and on (the default), medians over the last two thirds:
+
+| | fps | Frame | Our thread worked | Planning steps on the card | Under flights' writes | Lists' steps (refreshes) | Waiting for the heaps' records | Stood at lists being translated | The title in Present | Card steps a frame |
+|---|---|---|---|---|---|---|---|---|---|---|
+| off (`ro-off-a`, `-b`) | 13.6, 13.7 | 73.4, 73.1 ms | 63.7, 65.9 ms | 6.8, 7.2 ms | 4.4, 4.4 ms | 30.6 (21.0), 33.4 (23.7) ms | 3.3, 2.5 ms | 4.2, 3.8 ms | 22.3, 20.8 ms | 356, 447 |
+| on (`ro-on-a`, `-b`) | 13.7, 14.0 | 72.8, 71.6 ms | 64.5, 62.8 ms | 3.8, 3.8 ms | 3.6, 3.5 ms | 34.4 (23.6), 34.5 (23.8) ms | 4.9, 4.3 ms | 5.2, 5.0 ms | 19.4, 17.9 ms | 288, 285 |
+
+Planning the card's steps halves in both pairs (−3.2 ms) and the bytes under flights' writes take 0.9 ms less, but the frame gains about 1 ms (0.2 fps), inside the spread between runs: the lists' steps and the wait for the heaps' records grow by about as much, and our thread stands longer at lists still being translated (+1 ms). The title waits about 3 ms less in Present. The device kept in all five runs.
+
 ## Next steps
 
 1. Frame rate: at 1080p output our thread that prepares submissions sets the frame (66-69 ms working of 74-78, the title waits ~22 ms in Present for it, above), then the list translators (4.5 ms a frame of waiting for them; all four busy all the time); at native output (~100 ms a frame) the card (~80 ms of work, ~1 GB over the cut budget). What is left is work (above): making views on the translators (28% of their time) and, on our thread, the copies of refreshes and snapshots. Local fixes have run out (the two branches above); what is left needs less work per frame (fewer refreshes, fewer views made), not faster pieces.
