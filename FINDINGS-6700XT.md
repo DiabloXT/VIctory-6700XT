@@ -370,7 +370,7 @@ About 0.65 fps and 3.4 ms a frame, both pairs apart by more than the spread betw
 ## Next steps
 
 1. Frame rate: at 1080p output, with five translators, our thread that prepares submissions sets the frame again (63-65 ms working of 68-70, the title 13-15 ms in Present for it, under 2 ms a frame standing at the translators). Its time: the lists' steps 31-34 ms (refreshes 22-24 of them, about 7,000 of 8,000 refreshes a frame known to copy nothing), snapshots 5, copies in the card's memory 5, the write watch 5, the bytes under flights' writes 3-4, planning steps on the card 4. The translators (about 305 ms of work a frame over five) make views (28% of their time; the reference counting around it is not what costs, `keep-ref`). At native output (~100 ms a frame) the card (~80 ms of work, ~1 GB over the cut budget).
-2. The card's memory in the street at Series S: about 7.3 GB in use of a 9.4 GB budget, yet 10,800 title textures have no host copy and about 26 texture passes a run make none for lack of room: what refuses them below the budget is worth a look (soft or late textures).
+2. Textures and the PC's memory: before the pagefile change, 4 of the 6 `mi2-*` runs let go 3,000-8,200 host copies of textures or had 17-26 texture passes make none for lack of room (10,800 title textures without a host copy at the end of the worst), with the card 1.2-2.1 GB under its budget; in the 7 runs since (`th-*`, `sf-*`) none was let go or refused and about 2,800 title textures have no host copy. The tight commit, not the card, likely drove it [INFERENCE: not run apart]. Keep the pagefile as it is.
 3. Fix the id 646 / id 538 validation errors separately.
 
 ## Relay and late-wait semantics (from code)
