@@ -337,9 +337,20 @@ Same save copy, alternated off (`VICTORY_GPU_RO_SKIP=0`) and on (the default), m
 
 Planning the card's steps halves in both pairs (−3.2 ms) and the bytes under flights' writes take 0.9 ms less, but the frame gains about 1 ms (0.2 fps), inside the spread between runs: the lists' steps and the wait for the heaps' records grow by about as much, and our thread stands longer at lists still being translated (+1 ms). The title waits about 3 ms less in Present. The device kept in all five runs.
 
+### With the card steps' index and the ray-tracing skinning passes left out (2026-11-29)
+
+Two more on the same branch: `VICTORY_CARD_STEPS_INDEX` (from VI-BR-PORT 2418ca19: the holder of each place a card step reads is found through the flights' writes sorted by start, not a look over all of them; on by default) and `VICTORY_RT_SKIP_DEAD=1` (from VI-BR-PORT ab4571df/1556de82, gated like VIctory-NVIDIA ac24e23b: the 5 `CSComputeSkinning*` programs the title makes here pose meshes only for the ray-tracing structures, which nothing builds with the builder off; their dispatches are dropped). Same save copy, all three off against all three on:
+
+| | fps | Frame | Our thread worked | Planning steps on the card | Under flights' writes | Lists' steps (refreshes) | Waiting for the heaps' records | Stood at lists being translated | The title in Present | Card busy |
+|---|---|---|---|---|---|---|---|---|---|---|
+| off (`st-off-a`, `-b`) | 13.5, 13.5 | 73.9, 74.3 ms | 66.1, 66.9 ms | 6.8, 7.6 ms | 4.6, 4.9 ms | 32.2 (22.9), 33.0 (22.8) ms | 3.3, 2.8 ms | 2.8, 4.4 ms | 20.9, 22.1 ms | 68%, 67% |
+| on (`st-on-a`, `-b`) | 14.2, 14.1 | 70.6, 70.7 ms | 60.6, 59.8 ms | 4.0, 3.8 ms | 3.3, 3.4 ms | 32.0 (21.5), 32.0 (21.6) ms | 4.8, 4.1 ms | 5.9, 6.9 ms | 17.9, 18.6 ms | 70%, 69% |
+
+About 0.65 fps and 3.4 ms a frame, both pairs apart by more than the spread between runs of one build; our thread that prepares works about 6 ms less. Against the GPU-read-only change alone (above) the lists' steps no longer grow (32.0 against 34.4 ms) and the refreshes are 2 ms shorter [INFERENCE: what the dropped skinning dispatches no longer refresh and declare]. Planning steps on the card is the same as with the GPU-read-only change alone, so the index adds little here [INFERENCE: not run apart]. Our thread now stands about 6 ms a frame at lists still being translated: the translators are the next wall. One captured run with all three on (`st-cap`, every 8th world frame): the player animates and is lit as in earlier captures (`target\cap\auto-on-a`), no black or magenta frame after the world loads. The device kept in all five runs. `play.ps1` sets `VICTORY_RT_SKIP_DEAD=1`.
+
 ## Next steps
 
-1. Frame rate: at 1080p output our thread that prepares submissions sets the frame (66-69 ms working of 74-78, the title waits ~22 ms in Present for it, above), then the list translators (4.5 ms a frame of waiting for them; all four busy all the time); at native output (~100 ms a frame) the card (~80 ms of work, ~1 GB over the cut budget). What is left is work (above): making views on the translators (28% of their time) and, on our thread, the copies of refreshes and snapshots. Local fixes have run out (the two branches above); what is left needs less work per frame (fewer refreshes, fewer views made), not faster pieces.
+1. Frame rate: at 1080p output our thread that prepares submissions still sets the frame (about 60 ms working of 70.7 since `gpu-ro`, the title ~18 ms in Present for it), but it now stands about 6 ms a frame at lists still being translated: the four list translators (all busy all the time) are the next wall. On them the work is making views (28% of their time, `HostHeap::keep` 6.5%: VIctory-NVIDIA 0a68f4ac's `keep_ref` and single lookup is the next port). Once they are faster, mimalloc again (it cut our thread by 5 ms, which then waited for them). At native output (~100 ms a frame) the card (~80 ms of work, ~1 GB over the cut budget).
 2. The card's memory runs slightly over the cut budget late in runs (10,077 / 9,997 MB); keep an eye on the GPU time if it creeps up.
 3. Fix the id 646 / id 538 validation errors separately.
 
