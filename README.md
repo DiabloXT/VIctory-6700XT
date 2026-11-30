@@ -30,7 +30,7 @@ from one PC:
 |---|---|
 | OS | Windows 11 Pro (build 26300) |
 | CPU | AMD Ryzen 7 5800X3D (8 cores, 16 threads) |
-| RAM | 32 GB |
+| RAM | 32 GB, pagefile 32-48 GB on the NVMe drive (with Windows' 12.8 GB the layer's commit came within 200-550 MB of the limit) |
 | GPU | AMD Radeon RX 6700 XT, 12 GB (WDDM budget 11,475 MB, cut to about 10,080 MB at the first world load) |
 | Driver | 32.0.21045.29003 (2026-11-17) |
 | Display | 2560x1440 |
@@ -170,6 +170,8 @@ The reasons and the measurements are in [docs/findings.md](docs/findings.md).
   (`VICTORY_THIN`): threads of ours translate them, a quarter of the logical
   cores (2 to 8; `VICTORY_THIN_THREADS`). Upstream ran 8, which on this 8-core
   CPU fought the title's own threads: 21-30 µs a list call instead of 5.8.
+  `play.ps1` sets 5 here: with mimalloc, four left our thread that prepares
+  waiting 10-15 ms a frame for them (about 2 ms a frame faster with five).
 - **Submissions are prepared by a thread of ours and joined**
   (`VICTORY_ASYNC_SUBMIT`, `VICTORY_JOIN_PARTS`), with what can be spread over
   threads spread: refreshes, compares (AVX2), descriptor records, landings.
